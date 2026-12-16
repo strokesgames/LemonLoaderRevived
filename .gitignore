@@ -386,3 +386,13 @@ x64
 Rust/MelonProxy/jniLibs/
 Rust/Bootstrap/jniLibs/
 /jniLibs
+
+# Local dev notes
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+PROGRESS.md
+ROADMAP.md
+
+# Release output
+/release/
