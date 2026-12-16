@@ -1,3 +1,32 @@
+## LemonLoaderRevived
+
+### LemonLoaderRevived v0.1.0
+
+First LemonLoaderRevived release (experimental prerelease, not tested on hardware yet). Based on LemonLoader 0.6.X (0.6.6 + July 2026 upstream fixes).
+
+Loader:
+1. Fixed the loader not building from a clean clone (missing JNISharp, HarmonyX, Il2CppInterop and Cpp2IL submodules, stale EOS project in the solution)
+2. Updated Il2CppInterop to the latest LemonLoader fork (Unity 6 fixes, stripping crash patch)
+3. Updated JNISharp with the upstream JNI reference fix
+4. Updated AsmResolver to 6.0.0-beta.5 and fixed Il2CppInteropFixes for the new API
+5. Includes the upstream SSL certificate fix that never shipped in a LemonLoader release
+6. Added a GitHub Actions workflow that builds the native libs, managed loader, installers and melon_data.zip
+
+Installer:
+1. OBB backup now copies and size-checks every file before removing anything, checks free space, and reports failures
+2. Installation stops before uninstalling the game if the OBB backup fails
+3. App data backups are verified and kept in a timestamped folder instead of getting deleted on the next run
+4. The APK is patched before anything on the device is touched
+5. Failed installs roll back to the original APKs when a backup exists
+6. On-device installs warn that Android deletes data and OBBs on uninstall
+7. Runtime is downloaded from LemonLoaderRevived releases (prereleases included) with SHA-256 verification and a pinned fallback
+8. Fixed the copy script breaking when checked out with Windows line endings
+9. New app ID and LemonLoaderRevived branding
+
+---
+
+## MelonLoader / LemonLoader
+
 | Versions: |
 | - |
 | [v0.6.6](#v066) |

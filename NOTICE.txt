@@ -3,3 +3,6 @@
    
    This product contains software (https://github.com/LavaGang/MelonLoader) developed
    by Lava Gang, licensed under the Apache-2.0 license.
+   LemonLoaderRevived
+   Modifications copyright 2026 LemonLoaderRevived contributors, also licensed under the Apache-2.0 license.
+   Based on LemonLoader (https://github.com/LemonLoader/MelonLoader) by TrevTV and contributors.

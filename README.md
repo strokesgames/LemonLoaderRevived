@@ -1,21 +1,132 @@
+# LemonLoaderRevived
 
-<p align="center">
-  <a href="#"><img src="https://i.imgur.com/z06P0RG.png"></a>
-  <a href="#"><img src="https://i.imgur.com/0HaLAVh.png"></a>
-</p>
+LemonLoaderRevived is a fork of [LemonLoader](https://github.com/LemonLoader/MelonLoader) that aims to fix existing issues, update outdated dependencies and improve compatibility with newer versions of Unity, Android and Meta Quest.
 
----
+The main goal is to get LemonLoader working properly again while keeping compatibility with existing mods wherever possible.
 
-<p align="center">
-	<a href="https://github.com/LemonLoader/MelonLoader/releases/latest"><img src="https://img.shields.io/github/v/release/LemonLoader/MelonLoader?label=latest&style=for-the-badge"></a>
-	<a href="https://github.com/LemonLoader/MelonLoader/releases"><img src="https://img.shields.io/github/downloads/LemonLoader/MelonLoader/total.svg?style=for-the-badge"></a>
-	<a href="https://github.com/LemonLoader/MelonLoader/graphs/contributors"><img src="https://img.shields.io/github/contributors/LemonLoader/MelonLoader?style=for-the-badge"></a>
-	<a href="https://discord.gg/RAFGe33Y28"><img src="https://img.shields.io/discord/838613285749653534?label=discord&style=for-the-badge&color=blueviolet"></a>
-</p>
+The project is still in development, so some games and Unity versions may have issues.
 
----
+## Why this fork exists
 
-## Lemon Credits
+LemonLoader (the Android/Quest port of [MelonLoader](https://github.com/LavaGang/MelonLoader)) hasn't had a release since 0.6.5.1 in March 2025. Since then a bunch of people have hit the same problems: games stuck on the loading screen, installs that wipe OBB files, crashes on newer Unity versions. Some fixes did land in the upstream forks afterwards, but they never made it into a build anyone could download.
+
+This repo puts the loader and the installer in one place, makes them build from a clean checkout and ships those fixes.
+
+## What's different from LemonLoader
+
+Loader:
+- Actually builds from a clean clone. The upstream 0.6.X branch was missing four submodules (JNISharp, HarmonyX, Il2CppInterop, Cpp2IL) and had a stale project in the solution. They're now pinned to the commits the last official release was built from.
+- Il2CppInterop updated to the latest LemonLoader fork, which includes upstream fixes for Unity 6 (duplicate types on 6.4+, protected memory pages on Unity 6 modules) and a fix for stripping crashes.
+- JNISharp updated with the upstream JNI reference fix.
+- SSL certificate fix from upstream (HTTPS from mods now finds the Android CA store).
+- Fixed MelonLoader's Il2CppInterop patches for the newer AsmResolver API.
+
+Installer:
+- Doesn't move OBBs out of the way unless every file was copied and size-checked, and checks free space first. The old copy script could delete OBBs after a failed copy.
+- Stops before uninstalling the game if the OBB backup fails.
+- App data backups are checked (file count) and kept in a timestamped folder. Before, the next patch run would delete the previous backup.
+- Patches the APK before touching anything on the device, so a failed patch no longer leaves OBBs moved.
+- If installing the patched APK fails after the uninstall, it tries to reinstall the original APKs.
+- The on-device installer now warns that Android will delete the game's data and OBBs on uninstall, since it can't back them up itself.
+- Downloads the runtime from this repo's releases (prereleases included), verifies its SHA-256 and falls back to a pinned version if the GitHub API is rate limited.
+- Uses its own app ID, so it can be installed next to the original installer.
+
+## Download
+
+Grab the latest build from [Releases](https://github.com/strokesgames/LemonLoaderRevived/releases).
+
+- `LemonLoaderRevived-<version>-Installer-Windows-x64.zip`: the PC installer. Patches games on your Quest over USB (ADB). Recommended, since it can back up OBBs and save data.
+- `LemonLoaderRevived-<version>-Installer-Android.apk`: the on-device installer.
+- `melon_data.zip`: the loader runtime. The installers download this automatically, you don't need it unless you're patching by hand.
+- `LemonLoaderRevived-<version>-native-arm64-v8a.zip`: just the native libraries, for debugging.
+
+## Installing
+
+PC installer (Quest):
+1. Enable developer mode on your headset and plug it in. Accept the USB debugging prompt in the headset.
+2. Extract the Windows zip and run `MelonLoader.Installer.App.exe`.
+3. Select your device, pick the game and hit Patch.
+4. Leave the headset plugged in until it says it's done. Large games take a while because the OBBs get moved twice.
+5. If you see "App data can't be restored automatically", copy the backup it shows back to `/sdcard/Android/data/<package>` after launching the game once.
+
+On-device installer:
+1. Install the APK (for example with SideQuest or `adb install`).
+2. Open it, grant the permissions it asks for, pick a game and patch.
+3. Read the warning before it uninstalls the game. If the game uses OBB files, back them up first or use the PC installer.
+
+Mods go in `/sdcard/MelonLoader/<package name>/Mods`. Logs are in `/sdcard/MelonLoader/<package name>/MelonLoader/Latest.log`.
+
+## Supported platforms
+
+- ARM64 Android (Meta Quest 2/3/3S/Pro, ARM64 phones)
+- IL2CPP games only. Mono games aren't supported on Android.
+- 32-bit (armeabi-v7a) games aren't supported.
+
+## Tested Unity versions
+
+Nothing has been tested on hardware yet for this fork. Builds are checked in CI, but I haven't confirmed that any game launches with them. If you try it, please open an issue with the game, Unity version, device and whether it worked.
+
+Unity 2019.4 to 6000.x are the targets. Older LemonLoader worked on some 2019-2022 games.
+
+## Mod compatibility
+
+Namespaces, assembly names and the mod API are unchanged, so existing LemonLoader mods (and MelonLoader 0.6 mods that don't depend on desktop-only stuff) should load the same way they did before. Mods built against MelonLoader 0.7 are not supported.
+
+## Known issues
+
+- Not tested on a physical headset yet.
+- The .NET runtime and libdobby in the package are prebuilt binaries taken from LemonLoader 0.6.5.1. They aren't rebuilt from source here yet.
+- Cpp2IL is still the version from LemonLoader 0.6.5. Very new Unity versions with newer IL2CPP metadata may fail assembly generation.
+- The on-device installer can't back up OBBs or save data. Use the PC installer for games that have OBBs.
+- Save data restore is still manual.
+
+## Troubleshooting
+
+- Stuck on the loading dots: check that `/sdcard/Android/obb/<package>` still has the game's OBB files (`adb shell ls -la /sdcard/Android/obb/<package>`). If it's empty, reinstall the game from the store and patch again with the PC installer.
+- "Failed to download the LemonLoaderRevived runtime": usually no internet or GitHub being blocked. The installer falls back to a pinned release if the GitHub API is rate limited.
+- Game crashes on launch: grab `Latest.log` and `adb logcat` output and open an issue.
+- To undo a patch, use the Restore button in the installer. It reinstalls the original APKs it backed up.
+
+## Building from source
+
+Requirements:
+- Windows with Visual Studio 2022 (MSBuild, needed for the net35 projects)
+- .NET 8 SDK 8.0.3xx or newer (MonoMod pins 8.0.3xx)
+- Rust (stable), the `aarch64-linux-android` target, [cargo-ndk](https://github.com/bbqsrc/cargo-ndk) and the Android NDK
+- For the installer: the .NET MAUI workload (`dotnet workload install maui-android maui-windows`) and JDK 17
+
+```
+git clone --recursive https://github.com/strokesgames/LemonLoaderRevived.git
+cd LemonLoaderRevived
+
+# MonoMod has to be built first, HarmonyX references its output
+dotnet build External/MonoMod/src/MonoMod.RuntimeDetour/MonoMod.RuntimeDetour.csproj -c Release
+dotnet build External/MonoMod/src/MonoMod.Patcher/MonoMod.Patcher.csproj -c Release
+
+# managed loader -> Output/Release/MelonLoader
+msbuild MelonLoader.sln -restore -p:Configuration=Release
+
+# native libs -> jniLibs/arm64-v8a
+cargo ndk -t arm64-v8a -o ./jniLibs build --release
+
+# installer
+dotnet publish Installer/App/MelonLoader.Installer.App.csproj -f net8.0-android -c Release
+```
+
+`tools/package-runtime.sh` puts everything together into `melon_data.zip`. [.github/workflows/build.yml](.github/workflows/build.yml) does the whole thing and is what releases are built with.
+
+## Contributing
+
+Issues and PRs are welcome. Please include logs, the device, the game and its Unity version with bug reports. Try to keep changes small and focused, and don't change public mod APIs unless there's no other way.
+
+## Credits
+
+This is built on top of a lot of other people's work:
+- [LemonLoader](https://github.com/LemonLoader) by [TrevTV](https://github.com/TrevTV) and contributors, the Android port this fork is based on, along with its installer.
+- [MelonLoader](https://github.com/LavaGang/MelonLoader) by [LavaGang](https://github.com/LavaGang).
+- [Il2CppInterop](https://github.com/BepInEx/Il2CppInterop) (BepInEx), [Cpp2IL](https://github.com/SamboyCoding/Cpp2IL) (SamboyCoding), [HarmonyX](https://github.com/BepInEx/HarmonyX), [MonoMod](https://github.com/MonoMod/MonoMod), [QuestPatcher](https://github.com/Lauriethefish/QuestPatcher).
+
+Original LemonLoader credits, from its README:
 - [SirCoolness](https://github.com/SirCoolness)
   - Made the original version of Lemon which gave me a major starting place.
   - Spent a lot of time helping me being stupid when compiling stuff and answering various questions :P
@@ -29,12 +140,10 @@
 - [zCubed](https://github.com/zCubed3/) - Helped me with various things
 - [doge15567](https://github.com/doge15567) - Testing
 
+## License
 
-## GENERAL INFORMATION:
-- [The Official Wiki](https://melonwiki.xyz)
-- [The Lemon Wiki](/../../wiki)
-
-## LICENSING & CREDITS:
+The loader is licensed under the Apache License 2.0, see [LICENSE.md](LICENSE.md) and [NOTICE.txt](NOTICE.txt).
+The installer (`Installer/`) is licensed under the GPL-3.0, see [Installer/LICENSE](Installer/LICENSE) and [Installer/README.md](Installer/README.md) for its third-party credits.
 
 MelonLoader is licensed under the Apache License, Version 2.0. See [LICENSE](https://github.com/LavaGang/MelonLoader/blob/master/LICENSE.md) for the full License.
 
