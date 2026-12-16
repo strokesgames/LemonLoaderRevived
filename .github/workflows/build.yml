@@ -1,0 +1,155 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  native:
+    name: Native (arm64-v8a)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --locked
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: cargo ndk -t arm64-v8a -o ./jniLibs build --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-arm64-v8a
+          path: jniLibs/arm64-v8a/*.so
+          if-no-files-found: error
+
+  managed:
+    name: Managed loader
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.3xx
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build MonoMod
+        working-directory: External/MonoMod
+        run: |
+          dotnet build src/MonoMod.RuntimeDetour/MonoMod.RuntimeDetour.csproj -c Release
+          dotnet build src/MonoMod.Patcher/MonoMod.Patcher.csproj -c Release
+
+      - name: Build loader
+        run: msbuild MelonLoader.sln -restore -p:Configuration=Release -v:minimal
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: managed
+          path: Output/Release/
+          if-no-files-found: error
+
+  installer:
+    name: Installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install MAUI workload
+        run: dotnet workload install maui-android maui-windows
+
+      - name: Set up signing key
+        shell: pwsh
+        env:
+          KEYSTORE_B64: ${{ secrets.INSTALLER_KEYSTORE_B64 }}
+        run: |
+          if ($env:KEYSTORE_B64) {
+            [IO.File]::WriteAllBytes("Installer/App/meloninstaller.keystore", [Convert]::FromBase64String($env:KEYSTORE_B64))
+          } else {
+            Write-Host "::warning::No signing key configured, the APK will be signed with a debug key"
+          }
+
+      - name: Build Android installer
+        env:
+          LEMON_KEYSTORE_PASS: ${{ secrets.INSTALLER_KEYSTORE_PASS }}
+        run: dotnet publish Installer/App/MelonLoader.Installer.App.csproj -f net8.0-android -c Release -o out/android
+
+      - name: Build Windows installer
+        run: dotnet publish Installer/App/MelonLoader.Installer.App.csproj -f net8.0-windows10.0.19041.0 -c Release -r win-x64 --self-contained -p:WindowsAppSDKSelfContained=true -p:SolutionDir=${{ github.workspace }}/Installer/ -o out/windows
+
+      - name: Copy Windows resources
+        shell: pwsh
+        run: Copy-Item -Recurse -Force Installer/Resources/WindowsResources out/windows/Resources
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-android
+          path: out/android/*-Signed.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-windows
+          path: out/windows/
+          if-no-files-found: error
+
+  package:
+    name: Package release files
+    needs: [native, managed, installer]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Get base runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download 0.6.5.1 -R LemonLoader/MelonLoader -p melon_data.zip -O base_melon_data.zip
+
+      - name: Package
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF_NAME}"; else VERSION="dev-${GITHUB_SHA::7}"; fi
+          mkdir -p release
+          bash tools/package-runtime.sh artifacts/managed artifacts/native-arm64-v8a base_melon_data.zip release/melon_data.zip
+          cp artifacts/installer-android/*-Signed.apk "release/LemonLoaderRevived-${VERSION}-Installer-Android.apk"
+          (cd artifacts/installer-windows && zip -qr "../../release/LemonLoaderRevived-${VERSION}-Installer-Windows-x64.zip" .)
+          (cd artifacts/native-arm64-v8a && zip -q "../../release/LemonLoaderRevived-${VERSION}-native-arm64-v8a.zip" *.so)
+          cd release
+          sha256sum melon_data.zip | cut -d' ' -f1 > melon_data.zip.sha256
+          sha256sum *.zip *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error

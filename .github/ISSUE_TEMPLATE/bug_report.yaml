@@ -24,7 +24,7 @@ body:
       label: All of the following are optional to answer
       options:
         - label: Tried reinstalling the app.
-        - label: Tried reinstalling LemonLoader.
+        - label: Tried reinstalling LemonLoaderRevived.
         - label: Tried restarting the device.
 
   - type: textarea
@@ -35,6 +35,19 @@ body:
       description: If you have a `Latest.log` file at `/sdcard/MelonLoader/<package name>/MelonLoader/Latest.log`, please attach it by dragging and dropping it into the text box, or clicking the "Attach file" button at the bottom.
 
         If there is no `Latest.log` file, please state that you do not have one.
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Device and versions
+      placeholder: |
+        Device: Quest 3 (Horizon OS v__)
+        Game and version:
+        Unity version (from the log):
+        LemonLoaderRevived version:
+        Installed with: PC installer / on-device installer
     validations:
       required: true
 
