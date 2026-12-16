@@ -130,23 +130,42 @@ internal static partial class ADBManager
             return;
 
         string toolPath = Path.Combine(_baseDir, "Resources", "lemon_copy_util.sh");
+        // the script has to reach the device with LF line endings or sh will misread every line
+        string script = File.ReadAllText(toolPath).Replace("\r\n", "\n");
         using SyncService service = new(_deviceData.Value);
-        using FileStream stream = File.OpenRead(toolPath);
+        using MemoryStream stream = new(System.Text.Encoding.UTF8.GetBytes(script));
         service.Push(stream, "/data/local/tmp/lemon_copy_util.sh", UnixFileStatus.AccessPermissions, DateTimeOffset.Now, null);
         _adbClient.ExecuteRemoteCommand("chmod +x /data/local/tmp/lemon_copy_util.sh", _deviceData.Value);
         _copyingToolInstalled = true;
     }
 
-    public static async Task TryMoveUsingScript(string source, string dest)
+    public static async Task<bool> TryMoveUsingScript(string source, string dest, IPatchLogger? logger = null)
     {
         if (_deviceData == null || _adbClient == null)
-            return;
+            return false;
 
         if (!_copyingToolInstalled)
             InstallCopyScript();
 
         LineReceiver rc = new();
         await _adbClient.ExecuteRemoteCommandAsync($"/system/bin/sh /data/local/tmp/lemon_copy_util.sh \"{source}\" \"{dest}\"", _deviceData.Value, rc);
+
+        foreach (string line in rc.Listings.Where(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("LEMON_")))
+            logger?.Log(line);
+
+        return rc.Listings.Any(l => l.Trim() == "LEMON_OK");
+    }
+
+    public static async Task<int> CountRemoteFiles(string deviceFolderPath)
+    {
+        if (_deviceData == null || _adbClient == null)
+            return -1;
+
+        LineReceiver rc = new();
+        await _adbClient.ExecuteRemoteCommandAsync($"if [ -d \"{deviceFolderPath}\" ]; then find \"{deviceFolderPath}\" -type f | wc -l; else echo 0; fi", _deviceData.Value, rc);
+
+        string? line = rc.Listings.FirstOrDefault(l => !string.IsNullOrWhiteSpace(l));
+        return int.TryParse(line?.Trim(), out int count) ? count : -1;
     }
 
     public static async Task PullFileToPath(string devicePath, string destinationPath)
@@ -202,6 +221,17 @@ internal static partial class ADBManager
         }
     }
 
+    // unity regenerates these, and restoring them causes permission issues
+    public static void StripIl2CppCache(string dataFolderPath)
+    {
+        foreach (string name in new[] { "il2cpp", "il2cpp_tmp" })
+        {
+            string folder = Path.Combine(dataFolderPath, "files", name);
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, true);
+        }
+    }
+
     public static async Task PushDirectoryToDevice(string sourceFolderPath, string deviceFolderPath, IPatchLogger? logger = null)
     {
         if (_deviceData == null || _adbClient == null)
@@ -254,15 +284,18 @@ internal static partial class ADBManager
                 Arguments = $"-s {_deviceData!.Value.Serial} {command}",
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
+                RedirectStandardError = true,
                 CreateNoWindow = true
             }
         };
 
         proc.Start();
+        Task<string> stdout = proc.StandardOutput.ReadToEndAsync();
+        Task<string> stderr = proc.StandardError.ReadToEndAsync();
         await proc.WaitForExitAsync();
 
         if (proc.ExitCode != 0)
-            throw new AdbException(await proc.StandardOutput.ReadToEndAsync());
+            throw new AdbException((await stdout) + (await stderr));
     }
 
     const string LISTING_TOOL_SPLIT = "-----------------------------------";

@@ -12,6 +12,9 @@ public static class PatchRunner
 {
     public static bool IsPatching => _isPatching;
 
+    private const string RuntimeRepo = "strokesgames/LemonLoaderRevived";
+    private const string RuntimeFallbackTag = "v0.1.0";
+
     private static PatchLogger? _logger = null;
     private static PatchingConsolePage? _consolePage = null;
 
@@ -21,6 +24,7 @@ public static class PatchRunner
     private static string _apkOutputPath = "";
     private static string _melonDataPath = "";
     private static string _unityDepsPath = "";
+    private static string? _dataBackupPath = null;
 
     private static UnityVersion _unityVersion = UnityVersion.MinVersion;
 
@@ -75,9 +79,6 @@ public static class PatchRunner
     {
         _logger?.Log($"Build Directory: [ {_basePath} ]");
 
-        if (Directory.Exists(_tempPath))
-            Directory.Delete(_tempPath);
-
         await PrepareAssets(localUnityDepsPath);
 
         await GetUnityVersion(data);
@@ -86,12 +87,25 @@ public static class PatchRunner
 
         await CopyAPKsFromDevice(data);
 
-        await BackupAppData(data);
-
+        // patch first, nothing on the device has been touched yet if this fails
         CallPatchCore(data);
+
+        if (!await ConfirmOnDeviceReinstall(data))
+        {
+            _logger?.Log("Cancelled before uninstalling, nothing on the device was changed.");
+            MarkFailure();
+            return;
+        }
+
+        if (!await BackupAppData(data))
+        {
+            MarkFailure();
+            return;
+        }
 
         if (!await ReinstallApp(data))
         {
+            await RollbackInstall(data);
             MarkFailure();
             return;
         }
@@ -137,7 +151,13 @@ public static class PatchRunner
 
     private static async Task InternalBeginRestore(UnityApplicationFinder.Data data)
     {
-        await BackupAppData(data);
+        _tempPath = Path.Combine(_basePath, "patch_temp", data.PackageName);
+
+        if (!await BackupAppData(data))
+        {
+            MarkFailure();
+            return;
+        }
 
         string? backupDir = data.GetBackupDirectory();
         if (backupDir == null)
@@ -224,25 +244,58 @@ public static class PatchRunner
 
         _logger?.Log("Retrieving release info from GitHub");
 
+        using HttpClient client = new();
+        client.DefaultRequestHeaders.Add("User-Agent", "LemonLoaderRevived-Installer");
+        client.Timeout = TimeSpan.FromMinutes(10);
+
+        string assetUrl = $"https://github.com/{RuntimeRepo}/releases/download/{RuntimeFallbackTag}/melon_data.zip";
+        string? checksumUrl = assetUrl + ".sha256";
+
         try
         {
-            using HttpClient client = new();
-            client.DefaultRequestHeaders.Add("User-Agent", "MelonLoaderInstaller/1.0");
+            // releases/latest skips prereleases, so walk the list instead
+            string releaseInfo = await client.GetStringAsync($"https://api.github.com/repos/{RuntimeRepo}/releases?per_page=20");
+            JToken? release = JArray.Parse(releaseInfo)
+                .FirstOrDefault(r => !(bool)r["draft"]! && r["assets"]!.Any(a => a["name"]!.ToString() == "melon_data.zip"));
 
-            string releaseInfo = await client.GetStringAsync("https://api.github.com/repos/LemonLoader/MelonLoader/releases/latest");
-            JObject baseJson = JObject.Parse(releaseInfo);
-            JToken asset = baseJson["assets"]!
-                .First(a => a["name"]!.ToString().StartsWith("melon_data"));
-            string assetUrl = asset["browser_download_url"]!.ToString();
+            if (release != null)
+            {
+                _logger?.Log($"Using runtime from release [ {release["tag_name"]} ]");
+                assetUrl = release["assets"]!.First(a => a["name"]!.ToString() == "melon_data.zip")["browser_download_url"]!.ToString();
+                checksumUrl = release["assets"]!.FirstOrDefault(a => a["name"]!.ToString() == "melon_data.zip.sha256")?["browser_download_url"]?.ToString();
+            }
+            else
+                _logger?.Log($"No release with melon_data.zip found, falling back to [ {RuntimeFallbackTag} ]");
+        }
+        catch (Exception ex)
+        {
+            // usually the API rate limit (60 requests/hour without a token) or no internet
+            _logger?.Log($"Couldn't read the release list from GitHub ({ex.Message}), falling back to [ {RuntimeFallbackTag} ]");
+        }
 
+        try
+        {
             _logger?.Log($"Downloading [ {assetUrl} ]");
             byte[] data = await client.GetByteArrayAsync(assetUrl);
+
+            if (checksumUrl != null)
+            {
+                string expected = (await client.GetStringAsync(checksumUrl)).Trim().Split(' ', '\t')[0].ToLowerInvariant();
+                string actual = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)).ToLowerInvariant();
+                if (expected != actual)
+                {
+                    _logger?.Log($"Downloaded runtime is corrupt (SHA-256 {actual}, expected {expected}), aborting install.");
+                    return false;
+                }
+                _logger?.Log("Checksum OK");
+            }
+
             await File.WriteAllBytesAsync(destination, data);
             _logger?.Log("Done");
         }
         catch (Exception ex)
         {
-            _logger?.Log("Failed to get release info from GitHub, aborting install.\n" + ex.ToString());
+            _logger?.Log($"Failed to download the LemonLoaderRevived runtime from GitHub, aborting install. Check your internet connection. If GitHub is blocked on your network, try again on another connection.\n" + ex.ToString());
             return false;
         }
 
@@ -326,35 +379,109 @@ public static class PatchRunner
         return true;
     }
 
-    private static async Task BackupAppData(UnityApplicationFinder.Data data)
+    private static async Task<bool> BackupAppData(UnityApplicationFinder.Data data)
     {
         // backing up files on-device on most recent android versions is a massive pain, if not impossible
         if (data.Source != UnityApplicationFinder.Source.ADB)
-            return;
+            return true;
 
         _logger?.Log("Backing up app data, this can take awhile");
 
         string src = $"/sdcard/Android/data/{data.PackageName}";
-        string dest = Path.Combine(_tempPath, "data_backup"); // the package name isnt here due to how adb handles pulling
+        // kept outside of patch_temp so a later run can't wipe it
+        string dest = Path.Combine(data.GetBackupDirectory() ?? _tempPath, $"data_{DateTime.Now:yyyyMMdd_HHmmss}"); // the package name isnt here due to how adb handles pulling
 
+        string? failure = null;
         try
         {
-            await ADBManager.PullDirectoryToPath(src, dest, true, _logger);
+            int remoteCount = await ADBManager.CountRemoteFiles(src);
+            await ADBManager.PullDirectoryToPath(src, dest, false, _logger);
+
+            string pulled = Path.Combine(dest, data.PackageName);
+            int localCount = Directory.Exists(pulled) ? Directory.GetFiles(pulled, "*", SearchOption.AllDirectories).Length : 0;
+
+            if (remoteCount < 0)
+                failure = "Could not count the files in the data directory.";
+            else if (localCount < remoteCount)
+                failure = $"Only {localCount} of {remoteCount} files were backed up.";
+            else
+            {
+                _logger?.Log($"Backed up {localCount} files to [ {pulled} ]");
+                ADBManager.StripIl2CppCache(pulled);
+                _dataBackupPath = pulled;
+            }
         }
         catch (AdbException ex)
         {
-            _logger?.Log($"Failed to back up data directory.\n{ex}");
-            bool res = await PopupHelper.TwoAnswerQuestion("Backing up game data failed, you may lose any save data or additional game data if the patching continues. Do you want to continue anyway?", "Unable to Back Up Data", "Yes", "No");
-            if (!res)
-                throw;
+            failure = ex.ToString();
         }
 
-        _logger?.Log("Backing up app assets, this can take awhile");
+        if (failure != null)
+        {
+            _logger?.Log($"Failed to back up data directory.\n{failure}");
+            bool res = await MainThread.InvokeOnMainThreadAsync(() => PopupHelper.TwoAnswerQuestion("Backing up game data failed, you may lose any save data or additional game data if the patching continues. Do you want to continue anyway?", "Unable to Back Up Data", "Yes", "No"));
+            if (!res)
+            {
+                _logger?.Log("Stopping, nothing on the device was changed.");
+                return false;
+            }
+        }
+
+        _logger?.Log("Backing up app assets (OBBs), this can take awhile");
 
         src = $"/sdcard/Android/obb/{data.PackageName}";
         dest = $"/sdcard/Android/{data.PackageName}.obb.lemon";
 
-        await ADBManager.TryMoveUsingScript(src, dest);
+        if (!await ADBManager.TryMoveUsingScript(src, dest, _logger))
+        {
+            _logger?.Log($"Failed to back up the OBB files, stopping before anything gets uninstalled. Your OBBs are still in [ {src} ]");
+            return false;
+        }
+
+        return true;
+    }
+
+    private static async Task<bool> ConfirmOnDeviceReinstall(UnityApplicationFinder.Data data)
+    {
+        if (data.Source != UnityApplicationFinder.Source.PackageManager)
+            return true;
+
+        // Android doesn't let us read other apps' data/obb folders on-device, so they can't be backed up here
+        return await MainThread.InvokeOnMainThreadAsync(() => PopupHelper.TwoAnswerQuestion(
+            "The app has to be uninstalled to install the patched version. Android will delete its save data and OBB files when that happens, and the on-device installer can't back them up.\n\n" +
+            "If this game uses OBB files (most large Quest games do), cancel and use the PC installer instead, or back up /sdcard/Android/obb and /sdcard/Android/data yourself first.\n\nContinue?",
+            "Data Will Be Removed", "Continue", "Cancel"));
+    }
+
+    private static async Task RollbackInstall(UnityApplicationFinder.Data data)
+    {
+        string? backupDir = data.GetBackupDirectory();
+        if (data.Source == UnityApplicationFinder.Source.File || backupDir == null || !Directory.Exists(backupDir) || Directory.GetFiles(backupDir, "*.apk").Length == 0)
+        {
+            _logger?.Log("No original APK backup to roll back to.");
+            return;
+        }
+
+        _logger?.Log("Installing the patched app failed, reinstalling the original APKs");
+
+        try
+        {
+            APKInstaller installer = new(data, _logger!);
+            if (await installer.Install(backupDir))
+            {
+                _logger?.Log("Original app reinstalled");
+                await RestoreAppData(data);
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.Log(ex.ToString());
+        }
+
+        _logger?.Log($"Rollback failed. The original APKs are in [ {backupDir} ] and can be reinstalled with the Restore button.");
+        if (data.Source == UnityApplicationFinder.Source.ADB)
+            _logger?.Log($"OBB files were left in [ /sdcard/Android/{data.PackageName}.obb.lemon ] on the device.");
     }
 
     private static async Task RestoreAppData(UnityApplicationFinder.Data data)
@@ -379,18 +506,19 @@ public static class PatchRunner
         string src = $"/sdcard/Android/{data.PackageName}.obb.lemon";
         string dest = $"/sdcard/Android/obb/{data.PackageName}";
 
-        await ADBManager.TryMoveUsingScript(src, dest);
-
-        _logger?.Log("Asset restore complete");
+        if (await ADBManager.TryMoveUsingScript(src, dest, _logger))
+            _logger?.Log("Asset restore complete");
+        else
+            _logger?.Log($"Failed to restore the OBB files. They are still on the device in [ {src} ], move them back to [ {dest} ] manually.");
 
         // ask about game data
 
-        string dataBackupPath = Path.Combine(_tempPath, "data_backup", $"{data.PackageName}");
-        if (Directory.Exists(dataBackupPath) && Directory.GetFileSystemEntries(dataBackupPath).Length > 0)
+        string? dataBackupPath = _dataBackupPath;
+        if (dataBackupPath != null && Directory.Exists(dataBackupPath) && Directory.GetFileSystemEntries(dataBackupPath).Length > 0)
         {
             await Application.Current!.Dispatcher.DispatchAsync(async () =>
             {
-                bool res = await PopupHelper.TwoAnswerQuestion("Lemon is unable to restore app data, do you want to open the folder containing the back up now? It will not be deleted after patching is complete.", "Unable to Restore", "Yes", "No");
+                bool res = await PopupHelper.TwoAnswerQuestion($"App data can't be restored automatically. Your backup is in [ {dataBackupPath} ]. Copy it back to /sdcard/Android/data/{data.PackageName} after launching the game once.\n\nOpen the backup folder now?", "Unable to Restore", "Yes", "No");
                 if (res)
                 {
                     Process proc = new()
@@ -483,6 +611,7 @@ public static class PatchRunner
         _melonDataPath = "";
         _apkOutputPath = "";
         _unityDepsPath = "";
+        _dataBackupPath = null;
         _unityVersion = UnityVersion.MinVersion;
     }
 
