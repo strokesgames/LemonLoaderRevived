@@ -76,7 +76,7 @@ Namespaces, assembly names and the mod API are unchanged, so existing LemonLoade
 
 - Not tested on a physical headset yet.
 - The .NET runtime and libdobby in the package are prebuilt binaries taken from LemonLoader 0.6.5.1. They aren't rebuilt from source here yet.
-- Cpp2IL is still the version from LemonLoader 0.6.5. Very new Unity versions with newer IL2CPP metadata may fail assembly generation.
+- Cpp2IL was updated for newer IL2CPP metadata (Unity 6), but generation on those versions hasn't been tested on a game yet.
 - The on-device installer can't back up OBBs or save data. Use the PC installer for games that have OBBs.
 - Save data restore is still manual.
 
@@ -91,7 +91,7 @@ Namespaces, assembly names and the mod API are unchanged, so existing LemonLoade
 
 Requirements:
 - Windows with Visual Studio 2022 (MSBuild, needed for the net35 projects)
-- .NET 8 SDK 8.0.3xx or newer (MonoMod pins 8.0.3xx)
+- .NET 9 SDK (main build) and .NET 8 SDK 8.0.3xx (MonoMod and the installer pin it)
 - Rust (stable), the `aarch64-linux-android` target, [cargo-ndk](https://github.com/bbqsrc/cargo-ndk) and the Android NDK
 - For the installer: the .NET MAUI workload (`dotnet workload install maui-android maui-windows`) and JDK 17
 

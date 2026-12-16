@@ -13,7 +13,7 @@ public static class PatchRunner
     public static bool IsPatching => _isPatching;
 
     private const string RuntimeRepo = "strokesgames/LemonLoaderRevived";
-    private const string RuntimeFallbackTag = "v0.1.0";
+    private const string RuntimeFallbackTag = "v0.1.1";
 
     private static PatchLogger? _logger = null;
     private static PatchingConsolePage? _consolePage = null;

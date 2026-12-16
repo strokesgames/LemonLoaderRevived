@@ -45,7 +45,9 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.3xx
+          dotnet-version: |
+            8.0.3xx
+            9.0.x
 
       - uses: microsoft/setup-msbuild@v2
 
@@ -79,7 +81,9 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      # Installer/global.json keeps the installer on the .NET 8 SDK
       - name: Install MAUI workload
+        working-directory: Installer
         run: dotnet workload install maui-android maui-windows
 
       - name: Set up signing key
@@ -96,10 +100,12 @@ jobs:
       - name: Build Android installer
         env:
           LEMON_KEYSTORE_PASS: ${{ secrets.INSTALLER_KEYSTORE_PASS }}
-        run: dotnet publish Installer/App/MelonLoader.Installer.App.csproj -f net8.0-android -c Release -o out/android
+        working-directory: Installer
+        run: dotnet publish App/MelonLoader.Installer.App.csproj -f net8.0-android -c Release -o ../out/android
 
       - name: Build Windows installer
-        run: dotnet publish Installer/App/MelonLoader.Installer.App.csproj -f net8.0-windows10.0.19041.0 -c Release -r win-x64 --self-contained -p:WindowsAppSDKSelfContained=true -p:SolutionDir=${{ github.workspace }}/Installer/ -o out/windows
+        working-directory: Installer
+        run: dotnet publish App/MelonLoader.Installer.App.csproj -f net8.0-windows10.0.19041.0 -c Release -r win-x64 --self-contained -p:WindowsAppSDKSelfContained=true -p:SolutionDir=${{ github.workspace }}/Installer/ -o ../out/windows
 
       - name: Copy Windows resources
         shell: pwsh

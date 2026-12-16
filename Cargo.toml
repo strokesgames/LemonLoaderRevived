@@ -4,3 +4,5 @@ resolver = "2"
 
 [patch.crates-io]
 nethost-sys = { git = "https://github.com/TrevTV/nethost-sys" }
+[profile.release]
+strip = true

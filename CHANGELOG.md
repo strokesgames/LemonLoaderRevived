@@ -1,5 +1,11 @@
 ## LemonLoaderRevived
 
+### LemonLoaderRevived v0.1.1
+
+1. Updated Cpp2IL to 2022.1.0-pre-release.21, which adds IL2CPP metadata v35/v38/v39 support (newer Unity 6 releases)
+2. Native libraries are now stripped in release builds
+3. Main build now uses the .NET 9 SDK (needed by Cpp2IL), installer stays on .NET 8
+
 ### LemonLoaderRevived v0.1.0
 
 First LemonLoaderRevived release (experimental prerelease, not tested on hardware yet). Based on LemonLoader 0.6.X (0.6.6 + July 2026 upstream fixes).
